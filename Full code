@@ -1,0 +1,132 @@
+#include "mbed.h"
+#include "arm_book_lib.h"
+
+
+
+#define NUMBER_OF_AVG_SAMPLES            100
+#define STABILIZATION_DELAY             1000 
+#define SERIAL_BAUD_RATE                9600 
+
+
+
+DigitalIn mq2(PE_12);          
+DigitalOut alarmLed(LED1);      
+
+
+DigitalInOut sirenPin(PE_10); 
+
+
+UnbufferedSerial uartUsb(USBTX, USBRX, SERIAL_BAUD_RATE);
+
+AnalogIn potentiometer(A0);     
+AnalogIn lm35(A1);              
+
+float lm35TempC = 0.0;
+float combinedThreshold = 0.0;
+bool gasWarning = OFF;
+bool tempWarning = OFF;
+
+
+
+void inputsInit();
+void outputsInit();
+void updateSensors();
+void updateAlarmLogic();
+void uartDisplayTask();
+float analogReadingScaledWithTheLM35Formula( float analogReading );
+
+
+
+int main()
+{
+    inputsInit();
+    outputsInit();
+
+    while (true) {
+        updateSensors();
+        updateAlarmLogic();
+        uartDisplayTask();
+        
+        
+        thread_sleep_for(STABILIZATION_DELAY); 
+    }
+}
+
+
+
+void inputsInit()
+{
+    sirenPin.mode(OpenDrain);
+    sirenPin.input(); 
+}
+
+void outputsInit()
+{
+    alarmLed = OFF;
+   
+    sirenPin.output();
+    sirenPin = HIGH; 
+}
+
+void updateSensors()
+{
+  
+    float lm35ReadingsSum = 0.0;
+    for (int i = 0; i < NUMBER_OF_AVG_SAMPLES; i++) {
+        lm35ReadingsSum += lm35.read();
+    }
+    float lm35ReadingsAverage = lm35ReadingsSum / NUMBER_OF_AVG_SAMPLES;
+    lm35TempC = analogReadingScaledWithTheLM35Formula(lm35ReadingsAverage);
+
+   
+    combinedThreshold = potentiometer.read() * 100.0f;
+
+  
+    gasWarning = !mq2; 
+}
+
+void updateAlarmLogic()
+{
+   
+    if (lm35TempC > combinedThreshold) {
+        tempWarning = ON;
+    } else {
+        tempWarning = OFF;
+    }
+
+  
+    if (tempWarning || gasWarning) {
+        alarmLed = ON;
+        
+        sirenPin.output();
+        sirenPin = LOW; 
+    } else {
+        alarmLed = OFF;
+        sirenPin = HIGH; 
+    }
+}
+
+void uartDisplayTask()
+{
+    char str[150];
+    
+    if (tempWarning || gasWarning) {
+       
+        sprintf(str, "ALARM ACTIVE! | Cause: %s%s%s\r\n", 
+                tempWarning ? "TEMP " : "",
+                (tempWarning && gasWarning) ? "& " : "",
+                gasWarning ? "GAS" : "");
+    } else {
+     
+        sprintf(str, "System Normal | Temp: %.1f C | Threshold: %.1f | Gas: %s\r\n", 
+                lm35TempC, combinedThreshold, gasWarning ? "DETECTED" : "Clean");
+    }
+    
+    uartUsb.write(str, strlen(str));
+}
+
+float analogReadingScaledWithTheLM35Formula(float analogReading)
+{
+
+    return (analogReading * 3.3f / 0.01f);
+}
